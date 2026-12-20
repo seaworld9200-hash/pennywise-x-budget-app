@@ -1,0 +1,364 @@
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),uid=()=>Math.random().toString(36).slice(2,9);
+
+const IN=['Salary','Freelancing','Business','Online Earnings','Investment Returns','Gifts','Rental Income','Other Income'];
+const EX=['Food & Dining','Shopping','Transportation','Education','Healthcare','Entertainment','Bills & Utilities','Rent','Internet','Mobile Recharge','Travel','Family','Personal Care','Other Expenses'];
+const PM=['Cash','Bank Account','bKash','Nagad','Rocket','Other'],COL=['#10B981','#3B82F6','#F59E0B','#EF4444','#8B5CF6','#EC4899','#14B8A6','#64748B'];
+
+let S={tx:[],bud:[],goal:[],cur:'BDT',th:'auto',r:'month',f:{q:'',t:'all',c:'all',s:'date'}},view='dash';
+
+try{Object.assign(S,JSON.parse(localStorage.getItem('pwx1')||'{}'))}catch(e){}
+
+const save=()=>{try{localStorage.setItem('pwx1',JSON.stringify(S))}catch(e){}};
+
+/* Money */
+const toP=s=>{s=String(s).replace(/,/g,'').trim();if(!/^\d+(\.\d{1,2})?$/.test(s))return 0;const[a,b='']=s.split('.');return parseInt(a)*100+parseInt((b+'00').slice(0,2))};
+
+const fmt=p=>{try{return new Intl.NumberFormat('en-BD',{style:'currency',currency:S.cur}).format(p/100)}catch(e){return(p/100).toFixed(2)}};
+
+const raw=p=>(p/100).toFixed(2);
+
+/* Dates */
+const D=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Dhaka'}).format(new Date()),iso=d=>d.toISOString().slice(0,10);
+
+function mo(n){const d=new Date(D().slice(0,7)+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return iso(d).slice(0,7)}
+
+function rng(r){
+ const t=D(),y=t.slice(0,4),m=t.slice(0,7);
+ if(r=='today')return[t,t];
+ if(r=='week'){const d=new Date(t+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);return[iso(d),t]}
+ if(r=='month')return[m+'-01',m+'-31'];
+ if(r=='last'){const k=mo(-1);return[k+'-01',k+'-31']}
+ if(r=='year')return[y+'-01-01',y+'-12-31'];
+ return['0000','9999']
+}
+
+const inR=(x,[a,b])=>x.d>=a&&x.d<=b;
+const sum=(a,t)=>a.filter(x=>x.t==t).reduce((s,x)=>s+x.a,0);
+
+/* Dialog form */
+function form(title,fs,cb,lab='Save'){
+ const f=$('#f');
+ f.innerHTML=`<h3>${esc(title)}</h3>`+
+ fs.map(x=>`<label>${esc(x.l)}${x.o?`<select name="${x.k}">${x.o.map(o=>`<option ${o==x.v?'selected':''}>${esc(o)}</option>`).join('')}</select>`:`<input name="${x.k}" type="${x.t||'text'}" value="${esc(x.v??'')}" ${x.t=='date'?'':'inputmode="'+(x.m||'text')+'"'}>`}</label>`).join('')+
+ `<p class="er" role="alert"></p><div class="row sp"><button type="button" class="g" data-a="x">Cancel</button><button class="p">${lab}</button></div>`;
+
+ f.onsubmit=e=>{
+  e.preventDefault();
+  const er=cb(Object.fromEntries(new FormData(f)));
+  if(er)f.querySelector('.er').textContent=er;
+  else{$('#m').close();render()}
+ };
+ $('#m').showModal()
+}
+
+/* Transactions */
+function txForm(t,x){
+ x=x||{};
+ form((x.id?'Edit ':'Add ')+t,[
+  {k:'n',l:'Title / merchant',v:x.n},
+  {k:'a',l:'Amount ('+S.cur+')',v:x.a?raw(x.a):'',m:'decimal'},
+  {k:'c',l:'Category',o:t=='income'?IN:EX,v:x.c},
+  {k:'d',l:'Date',t:'date',v:x.d||D()},
+  {k:'p',l:'Payment method',o:PM,v:x.p},
+  {k:'z',l:'Notes (optional)',v:x.z}
+ ],v=>{
+  const a=toP(v.a);
+  if(!v.n.trim())return'Enter a title.';
+  if(!a)return'Enter an amount greater than 0, like 1500 or 1500.50.';
+  if(!v.d)return'Pick a date.';
+
+  const fp=[t,a,v.d,v.n.trim().toLowerCase()].join('|');
+
+  if(!x.id&&S.tx.some(y=>y.fp==fp)&&!txForm.ok){
+   txForm.ok=1;
+   return'This looks like a duplicate. Press Save again to add it anyway.'
+  }
+
+  txForm.ok=0;
+  const o={id:x.id||uid(),t,n:v.n.trim().slice(0,80),a,c:v.c,d:v.d,p:v.p,z:v.z.slice(0,200),fp};
+
+  x.id?S.tx[S.tx.findIndex(y=>y.id==x.id)]=o:S.tx.push(o);
+  save()
+ })
+}
+
+const txRow=x=>`<div class="tx"><div><b>${esc(x.n)}</b><div class="tag">${esc(x.c)} · ${esc(x.p)} · ${x.d}</div></div><div class="row"><b class="${x.t=='income'?'in':'ex'}">${x.t=='income'?'+':'−'}${fmt(x.a)}</b><button class="s g" data-a="te" data-i="${x.id}" aria-label="Edit">Edit</button><button class="s g" data-a="td" data-i="${x.id}" aria-label="Delete">Delete</button></div></div>`;
+
+/* Budgets */
+const bSpent=b=>{
+ const r=b.p=='weekly'?rng('week'):rng('month');
+ return S.tx.filter(x=>x.t=='expense'&&inR(x,r)&&(b.c=='All expenses'||x.c==b.c)).reduce((s,x)=>s+x.a,0)
+};
+
+const lvl=(b,pc)=>pc>=100?['Budget exceeded','var(--rd)']:pc>=90?['Important warning','#F97316']:pc>=b.w?['Warning','var(--am)']:['On track','var(--em)'];
+
+function budForm(x){
+ x=x||{};
+ form(x.id?'Edit budget':'New budget',[
+  {k:'c',l:'Category',o:['All expenses',...EX],v:x.c},
+  {k:'p',l:'Period',o:['monthly','weekly'],v:x.p},
+  {k:'a',l:'Limit ('+S.cur+')',v:x.a?raw(x.a):'',m:'decimal'},
+  {k:'w',l:'Warn me at (%)',v:x.w||75,m:'numeric'}
+ ],v=>{
+  const a=toP(v.a),w=parseInt(v.w);
+  if(!a)return'Enter a limit greater than 0.';
+  if(!(w>=1&&w<=99))return'Warning level must be between 1 and 99.';
+  const o={id:x.id||uid(),c:v.c,p:v.p,a,w};
+  x.id?S.bud[S.bud.findIndex(y=>y.id==x.id)]=o:S.bud.push(o);
+  save()
+ })
+}
+
+const alerts=()=>S.bud.map(b=>{
+ const pc=bSpent(b)*100/b.a,l=lvl(b,pc);
+ return pc>=b.w?{b,pc,l}:null
+}).filter(Boolean);
+
+/* Goals */
+function goalForm(){
+ form('New savings goal',[
+  {k:'n',l:'Goal name',v:''},
+  {k:'t',l:'Target ('+S.cur+')',m:'decimal'},
+  {k:'s',l:'Already saved ('+S.cur+')',v:'0',m:'decimal'},
+  {k:'d',l:'Target date',t:'date'}
+ ],v=>{
+  const t=toP(v.t),s=v.s=='0'?0:toP(v.s);
+  if(!v.n.trim())return'Name your goal.';
+  if(!t)return'Enter a target amount.';
+  S.goal.push({id:uid(),n:v.n.trim().slice(0,60),t,s,d:v.d,done:false});
+  save()
+ })
+}
+
+function goalMoney(g,sign){
+ form((sign>0?'Add money to ':'Withdraw from ')+g.n,[
+  {k:'a',l:'Amount ('+S.cur+')',m:'decimal'}
+ ],v=>{
+  const a=toP(v.a);
+  if(!a)return'Enter an amount greater than 0.';
+  if(sign<0&&a>g.s)return'You can only withdraw up to '+fmt(g.s)+'.';
+  g.s+=sign*a;
+  if(g.s>=g.t)g.done=true;
+  save()
+ })
+}
+
+/* Views */
+const rngSel=()=>`<select data-f="r" aria-label="Date range" style="width:auto">${[['today','Today'],['week','This week'],['month','This month'],['last','Last month'],['year','This year'],['all','All time']].map(([k,l])=>`<option value="${k}" ${S.r==k?'selected':''}>${l}</option>`).join('')}</select>`;
+
+function dash(){
+ const R=rng(S.r),T=S.tx.filter(x=>inR(x,R));
+ const inc=sum(T,'income'),ex=sum(T,'expense');
+ const bal=sum(S.tx,'income')-sum(S.tx,'expense');
+ const sv=S.goal.reduce((s,g)=>s+g.s,0);
+
+ const mb=S.bud.filter(b=>b.p=='monthly'&&b.c=='All expenses');
+ const bt=mb.reduce((s,b)=>s+b.a,0);
+ const bs=mb.reduce((s,b)=>s+bSpent(b),0);
+
+ const ms=[-5,-4,-3,-2,-1,0].map(n=>{
+  const k=mo(n),t=S.tx.filter(x=>x.d.startsWith(k));
+  return{k,i:sum(t,'income'),e:sum(t,'expense')}
+ });
+
+ const mx=Math.max(1,...ms.flatMap(m=>[m.i,m.e]));
+
+ const bars=ms.map((m,i)=>`<rect x="${i*48+8}" y="${120-m.i/mx*110}" width="16" height="${m.i/mx*110}" rx="3" fill="#10B981"/><rect x="${i*48+26}" y="${120-m.e/mx*110}" width="16" height="${m.e/mx*110}" rx="3" fill="#EF4444"/><text x="${i*48+25}" y="136" font-size="9" text-anchor="middle" fill="currentColor">${m.k.slice(5)}</text>`).join('');
+
+ const cats={};
+ T.filter(x=>x.t=='expense').forEach(x=>cats[x.c]=(cats[x.c]||0)+x.a);
+ const ce=Object.entries(cats).sort((a,b)=>b[1]-a[1]);
+ let off=0;
+
+ const dn=ce.map(([c,a],i)=>{
+  const l=a/ex*251.3,s=`<circle r="40" cx="50" cy="50" fill="none" stroke="${COL[i%8]}" stroke-width="16" stroke-dasharray="${l} ${251.3-l}" stroke-dashoffset="${-off}" transform="rotate(-90 50 50)"/>`;
+  off+=l;
+  return s
+ }).join('');
+
+ const al=alerts().map(a=>`<div class="al ${a.pc>=100?'rd':''}"><b>${a.l[0]}:</b> ${esc(a.b.c)} (${a.b.p}) is at ${Math.round(a.pc)}% of ${fmt(a.b.a)}.</div>`).join('');
+
+ return`<header><h1>Dashboard</h1>${rngSel()}</header>${al}
+ <div class="grid">
+ <div class="c"><div class="k">Total balance</div><div class="v">${fmt(bal)}</div></div>
+ <div class="c"><div class="k">Income</div><div class="v in">${fmt(inc)}</div></div>
+ <div class="c"><div class="k">Expenses</div><div class="v ex">${fmt(ex)}</div></div>
+ <div class="c"><div class="k">Saved in goals</div><div class="v">${fmt(sv)}</div></div>
+ <div class="c"><div class="k">Monthly budget (all expenses)</div><div class="v">${bt?fmt(Math.max(0,bt-bs)):'Not set'}</div><div class="tag">${bt?'remaining of '+fmt(bt):'Add one in Budgets'}</div></div>
+ <div class="c"><div class="k">Savings rate</div><div class="v">${inc?Math.max(0,Math.round((inc-ex)*100/inc))+'%':'–'}</div><div class="tag">(income − expenses) ÷ income</div></div>
+ </div>
+
+ <div class="two">
+ <div class="c"><h3>Income vs expenses, 6 months</h3>
+ <svg viewBox="0 0 290 140" role="img" aria-label="Income versus expenses by month" style="width:100%">${bars}</svg>
+ <div class="tag"><span class="in">■</span> Income <span class="ex">■</span> Expenses</div></div>
+
+ <div class="c"><h3>Where money went</h3>
+ ${ce.length?`<div class="row"><svg viewBox="0 0 100 100" width="130" role="img" aria-label="Expense categories">${dn}</svg><div>${ce.slice(0,6).map(([c,a],i)=>`<div class="tag"><span style="color:${COL[i%8]}">■</span> ${esc(c)} ${Math.round(a*100/ex)}%</div>`).join('')}</div></div>`:'<div class="em">No expenses in this range.</div>'}</div>
+ </div>
+
+ <div class="c"><h3>Recent transactions</h3>
+ ${S.tx.length?[...S.tx].sort((a,b)=>b.d.localeCompare(a.d)).slice(0,5).map(txRow).join(''):'<div class="em">Nothing yet. Add your first income or expense, or load sample data in Settings.</div>'}
+ </div>`
+}
+
+function trans(){
+ const cs=['all',...IN,...EX];
+ return`<header><h1>Transactions</h1><div class="row"><button class="p" data-a="ai">+ Income</button><button class="p" data-a="ae" style="background:var(--rd);border-color:var(--rd);color:#fff">+ Expense</button></div></header>
+ <div class="c"><div class="row">
+ <input data-f="q" placeholder="Search title, category or note" value="${esc(S.f.q)}" aria-label="Search">
+ <select data-f="t" aria-label="Type">${['all','income','expense'].map(o=>`<option ${S.f.t==o?'selected':''}>${o}</option>`).join('')}</select>
+ <select data-f="c" aria-label="Category">${cs.map(o=>`<option ${S.f.c==o?'selected':''}>${esc(o)}</option>`).join('')}</select>
+ <select data-f="s" aria-label="Sort">${[['date','Newest first'],['old','Oldest first'],['hi','Highest amount'],['lo','Lowest amount']].map(([k,l])=>`<option value="${k}" ${S.f.s==k?'selected':''}>${l}</option>`).join('')}</select>
+ ${rngSel()}
+ </div></div><div class="c" id="lst"></div>`
+}
+
+function lst(){
+ const F=S.f,q=F.q.toLowerCase(),R=rng(S.r);
+ let a=S.tx.filter(x=>inR(x,R)&&(F.t=='all'||x.t==F.t)&&(F.c=='all'||x.c==F.c)&&(!q||(x.n+x.c+x.z).toLowerCase().includes(q)));
+
+ a.sort((x,y)=>F.s=='hi'?y.a-x.a:F.s=='lo'?x.a-y.a:F.s=='old'?x.d.localeCompare(y.d):y.d.localeCompare(x.d));
+
+ $('#lst').innerHTML=a.length?`<div class="tag">${a.length} transactions · income ${fmt(sum(a,'income'))} · expenses ${fmt(sum(a,'expense'))}</div>`+a.map(txRow).join(''):'<div class="em">No transactions match these filters.</div>'
+}
+
+function buds(){
+ return`<header><h1>Budgets</h1><button class="p" data-a="ab">+ New budget</button></header>`+
+ (S.bud.length?S.bud.map(b=>{
+  const sp=bSpent(b),pc=sp*100/b.a,l=lvl(b,pc);
+  return`<div class="c"><div class="row sp"><b>${esc(b.c)} <span class="tag">${b.p}</span></b><span class="row"><button class="s g" data-a="be" data-i="${b.id}">Edit</button><button class="s g" data-a="bd" data-i="${b.id}">Delete</button></span></div>
+  <div class="bar" role="progressbar" aria-valuenow="${Math.round(pc)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.min(100,pc)}%;background:${l[1]}"></i></div>
+  <div class="row sp"><span>Spent ${fmt(sp)} of ${fmt(b.a)}</span><b style="color:${l[1]}">${l[0]} · ${fmt(Math.max(0,b.a-sp))} left</b></div></div>`
+ }).join(''):'<div class="c em">No budgets yet. Create one to see how much you have left in a month or week.</div>')
+}
+
+function goals(){
+ return`<header><h1>Savings goals</h1><button class="p" data-a="ag">+ New goal</button></header>`+
+ (S.goal.length?S.goal.map(g=>{
+  const pc=Math.min(100,g.s*100/g.t);
+  return`<div class="c"><div class="row sp"><b>${esc(g.n)} ${g.done?'<span class="in">· Completed</span>':''}</b><span class="tag">${g.d?'Target date '+g.d:''}</span></div>
+  <div class="bar"><i style="width:${pc}%;background:var(--em)"></i></div>
+  <div class="row sp"><span>${fmt(g.s)} of ${fmt(g.t)} · ${Math.floor(pc)}%</span><span>${fmt(Math.max(0,g.t-g.s))} to go</span></div>
+  <div class="row" style="margin-top:10px"><button class="s g" data-a="gp" data-i="${g.id}">Add money</button><button class="s g" data-a="gw" data-i="${g.id}">Withdraw</button><button class="s g" data-a="gc" data-i="${g.id}">${g.done?'Reopen':'Mark completed'}</button><button class="s g" data-a="gd" data-i="${g.id}">Delete</button></div></div>`
+ }).join(''):'<div class="c em">No goals yet. Try “Emergency fund” or “Buy a laptop”.</div>')
+}
+
+function sets(){
+ return`<header><h1>Settings</h1></header>
+ <div class="c"><h3>Preferences</h3>
+ <label>Currency<select data-f="cur">${['BDT','USD','EUR','GBP','INR','SAR','AED'].map(o=>`<option ${S.cur==o?'selected':''}>${o}</option>`).join('')}</select></label>
+ <label>Theme<select data-f="th">${[['auto','Match device'],['light','Light'],['dark','Dark']].map(([k,l])=>`<option value="${k}" ${S.th==k?'selected':''}>${l}</option>`).join('')}</select></label></div>
+
+ <div class="c"><h3>Your data</h3>
+ <p class="tag">Everything is stored only in this browser on this device. There are no accounts, sync, or backups, so export a CSV regularly. Clearing browser data erases it.</p>
+ <div class="row"><button class="g" data-a="csv">Export transactions (CSV)</button><button class="g" data-a="demo">Load sample data</button><button class="g" data-a="wipe" style="color:var(--rd)">Erase all data</button></div></div>`
+}
+
+const V={dash,tx:trans,bud:buds,goal:goals,set:sets};
+const NV=[['dash','Dashboard'],['tx','Transactions'],['bud','Budgets'],['goal','Goals'],['set','Settings']];
+
+/* Render */
+function render(){
+ document.documentElement.dataset.theme=S.th=='auto'?'':S.th;
+ $('#nav').innerHTML=`<b>PennyWise X</b><small>Take control. Save more.</small>`+
+ NV.map(([k,l])=>`<button class="${view==k?'on':''}" data-a="nav" data-i="${k}" ${view==k?'aria-current="page"':''}>${l}</button>`).join('');
+
+ $('#v').innerHTML=V[view]();
+ if(view=='tx')lst()
+}
+
+/* Demo data */
+function demo(){
+ const t=D();
+ const mk=(n,a,c,t2,m,day)=>{
+  const k=mo(m),d=k+'-'+String(day).padStart(2,'0');
+  return{id:uid(),t:t2,n,a:a*100,c,d,p:'bKash',z:'Sample',fp:uid()}
+ };
+
+ for(const m of[-2,-1,0]){
+  S.tx.push(
+   mk('Monthly salary',60000,'Salary','income',m,1),
+   mk('Freelance project',12000+m*1500,'Freelancing','income',m,12),
+   mk('House rent',15000,'Rent','expense',m,3),
+   mk('Groceries',4200+m*300,'Food & Dining','expense',m,8),
+   mk('Internet bill',1000,'Internet','expense',m,5),
+   mk('Ride share',1800,'Transportation','expense',m,14),
+   mk('Online course',2500,'Education','expense',m,10)
+  )
+ }
+
+ S.tx=S.tx.filter(x=>x.d<=t||x.z!='Sample'&&true);
+ S.bud.push(
+  {id:uid(),c:'Food & Dining',p:'monthly',a:500000,w:75},
+  {id:uid(),c:'All expenses',p:'monthly',a:3000000,w:75}
+ );
+ S.goal.push({id:uid(),n:'Buy a laptop',t:8000000,s:3000000,d:'',done:false});
+ save()
+}
+
+/* Click events */
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-a]');
+ if(!el)return;
+ const a=el.dataset.a,i=el.dataset.i;
+ const fx=(l,id)=>S[l].find(x=>x.id==id);
+
+ const A={
+  x:()=>$('#m').close(),
+  nav:()=>{view=i;render()},
+  ai:()=>txForm('income'),
+  ae:()=>txForm('expense'),
+  te:()=>{const x=fx('tx',i);txForm(x.t,x)},
+  td:()=>form('Delete this transaction?',[],()=>{
+   S.tx=S.tx.filter(x=>x.id!=i);save()
+  },'Delete'),
+  ab:()=>budForm(),
+  be:()=>budForm(fx('bud',i)),
+  bd:()=>form('Delete this budget?',[],()=>{
+   S.bud=S.bud.filter(x=>x.id!=i);save()
+  },'Delete'),
+  ag:goalForm,
+  gp:()=>goalMoney(fx('goal',i),1),
+  gw:()=>goalMoney(fx('goal',i),-1),
+  gc:()=>{
+   const g=fx('goal',i);
+   g.done=!g.done;save();render()
+  },
+  gd:()=>form('Delete this goal?',[],()=>{
+   S.goal=S.goal.filter(x=>x.id!=i);save()
+  },'Delete'),
+  demo:()=>form('Load sample data?',[],()=>{demo()},'Load'),
+  wipe:()=>form('Erase all transactions, budgets and goals? This cannot be undone.',[],()=>{
+   S.tx=[];S.bud=[];S.goal=[];save()
+  },'Erase'),
+  csv:()=>{
+   const q=v=>'"'+String(v).replace(/"/g,'""').replace(/^[=+\-@]/,"'$&")+'"';
+   const r=[['Date','Type','Title','Category','Amount','Method','Notes'],...S.tx.map(x=>[x.d,x.t,x.n,x.c,raw(x.a),x.p,x.z])];
+   const u=URL.createObjectURL(new Blob([r.map(l=>l.map(q).join(',')).join('\n')],{type:'text/csv'}));
+   const l=document.createElement('a');
+   l.href=u;
+   l.download='pennywise-transactions.csv';
+   l.click()
+  }
+ };
+
+ A[a]&&A[a]()
+});
+
+/* Input events */
+document.addEventListener('input',e=>{
+ const k=e.target.dataset.f;
+ if(!k)return;
+ const v=e.target.value;
+
+ if(k=='r'||k=='cur'||k=='th'){
+  S[k]=v;save();render()
+ }else{
+  S.f[k]=v;
+  if(k=='q')lst();
+  else render()
+ }
+});
+
+render();
