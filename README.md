@@ -33,11 +33,3 @@
 - **Vanilla JavaScript (ES6+)** (LocalStorage state management, dynamic SVG chart rendering, CSV sanitization)
 
 ---
-
-## 💖 Support This Project
-
-If you find **PennyWise X** helpful and would like to support my work, you can send a tip or donation via **Skrill**:
-
-- **Skrill Email:** `seaworld9200@gmail.com
-
-Thank you for your support! ⭐
